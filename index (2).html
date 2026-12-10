@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AJAX Chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #eef2f7;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .chat {
+      width: 100%;
+      max-width: 600px;
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+      padding: 20px;
+    }
+    h1 { margin: 0 0 12px; font-size: 1.4rem; }
+    #messages {
+      height: 360px;
+      overflow-y: auto;
+      border: 1px solid #d5dbe3;
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafbfc;
+    }
+    .msg { margin: 0 0 8px; line-height: 1.35; word-wrap: break-word; }
+    .msg .name { font-weight: 700; color: #1f5fa8; }
+    .msg .time { font-size: 0.75rem; color: #8a94a3; margin-left: 6px; }
+    #status { min-height: 1.4em; margin: 6px 0; font-size: 0.9rem; color: #b3261e; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; }
+    input, button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #b9c2cf; }
+    #name { flex: 1 1 100px; min-width: 0; }
+    #text { flex: 3 1 160px; min-width: 0; }
+    button { background: #1f5fa8; color: #fff; border: none; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+  </style>
+</head>
+<body>
+  <main class="chat">
+    <h1>AJAX Chat</h1>
+    <div id="messages" aria-live="polite"></div>
+    <div id="status"></div>
+    <form id="chat-form">
+      <input id="name" type="text" placeholder="Your name" maxlength="20" required>
+      <input id="text" type="text" placeholder="Type a message" maxlength="200" required autocomplete="off">
+      <button id="send" type="submit">Send</button>
+    </form>
+  </main>
+
+  <script>
+    // >>> PASTE YOUR FIREBASE DATABASE URL HERE (no slash at the end) <<<
+    const DB_URL = 'https://ajax-test-firebase-default-rtdb.europe-west1.firebasedatabase.app/';
+
+    const messagesDiv = document.getElementById('messages');
+    const statusDiv = document.getElementById('status');
+    const form = document.getElementById('chat-form');
+    const nameInput = document.getElementById('name');
+    const textInput = document.getElementById('text');
+    const sendButton = document.getElementById('send');
+
+    nameInput.value = localStorage.getItem('chatName') || '';
+
+    let lastRendered = '';   // used to skip redrawing when nothing changed
+    let loading = false;     // prevents overlapping requests
+
+    // ---- AJAX GET: load the latest 50 messages ----
+    async function loadMessages() {
+      if (loading) return;
+      loading = true;
+      try {
+        const url = DB_URL + '/messages.json?orderBy=%22%24key%22&limitToLast=50';
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Server returned ' + response.status);
+        const data = await response.json();
+        renderMessages(data);
+        statusDiv.textContent = '';
+      } catch (error) {
+        statusDiv.textContent = 'Connection problem. Retrying...';
+        console.error(error);
+      } finally {
+        loading = false;
+      }
+    }
+
+    function renderMessages(data) {
+      const json = JSON.stringify(data);
+      if (json === lastRendered) return;
+      lastRendered = json;
+
+      const nearBottom =
+        messagesDiv.scrollHeight - messagesDiv.scrollTop - messagesDiv.clientHeight < 40;
+
+      messagesDiv.innerHTML = '';
+      if (data) {
+        // Firebase returns filtered results in no guaranteed order, so sort by key
+        // (push keys are chronological).
+        const entries = Object.entries(data).sort((a, b) => a[0].localeCompare(b[0]));
+        for (const [id, msg] of entries) {
+          const p = document.createElement('p');
+          p.className = 'msg';
+
+          const name = document.createElement('span');
+          name.className = 'name';
+          name.textContent = msg.name + ': ';     // textContent = safe against XSS
+
+          const time = document.createElement('span');
+          time.className = 'time';
+          if (msg.timestamp) {
+            time.textContent = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          }
+
+          p.append(name, document.createTextNode(msg.text), time);
+          messagesDiv.appendChild(p);
+        }
+      }
+      if (nearBottom) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    // ---- AJAX POST: send a new message ----
+    async function sendMessage(name, text) {
+      const response = await fetch(DB_URL + '/messages.json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, text: text, timestamp: Date.now() })
+      });
+      if (!response.ok) throw new Error('Server returned ' + response.status);
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();                      // stop the page from reloading
+      const name = nameInput.value.trim();
+      const text = textInput.value.trim();
+      if (!name || !text) return;
+
+      localStorage.setItem('chatName', name);
+      sendButton.disabled = true;
+      try {
+        await sendMessage(name, text);
+        textInput.value = '';
+        statusDiv.textContent = '';
+        await loadMessages();
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      } catch (error) {
+        statusDiv.textContent = 'Could not send your message. Try again.';
+        console.error(error);
+      } finally {
+        sendButton.disabled = false;
+        textInput.focus();
+      }
+    });
+
+    // ---- Start ----
+    if (DB_URL.includes('YOUR-PROJECT')) {
+      statusDiv.textContent = 'Setup needed: open index.html and paste your Firebase database URL into DB_URL.';
+    } else {
+      loadMessages();
+      setInterval(loadMessages, 2000);             // poll every 2 seconds
+    }
+  </script>
+</body>
+</html>
